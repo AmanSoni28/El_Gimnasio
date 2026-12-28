@@ -83,6 +83,8 @@ export const PROGRAMS: Program[] = [
   },
 ];
 
+export const ENQUIRY_TIMES = ["Early morning", "Midday", "Evening"];
+
 export const CONTACT = {
   building: "Buddha Tower",
   address: "[Street address — to be confirmed]",

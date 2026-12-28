@@ -2,6 +2,20 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
+### Enquiry storage
+
+Set `DATABASE_URL` to the Neon PostgreSQL connection string in `.env.local` for local development and in the hosting project's server environment for deployment. Run `npm run db:migrate` once per database before accepting submissions. The command can safely be repeated.
+
+Membership enquiries and visit requests are stored in `public.enquiries`. In the Neon SQL Editor, select the app's branch and database and run the following query to view the newest submissions first.
+
+```sql
+SELECT created_at, enquiry_type, name, phone, programs, preferred_time
+FROM public.enquiries
+ORDER BY created_at DESC;
+```
+
+### Local development
+
 First, run the development server:
 
 ```bash

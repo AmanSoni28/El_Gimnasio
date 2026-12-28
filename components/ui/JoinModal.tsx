@@ -2,17 +2,11 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
-import { PROGRAMS } from "@/lib/content";
+import { ENQUIRY_TIMES, PROGRAMS } from "@/lib/content";
 import { lenisRef } from "@/lib/scroll";
-import { joinModal, toastStore, useStore } from "@/lib/store";
+import { joinModal, useStore } from "@/lib/store";
 
 const ease = [0.22, 1, 0.36, 1] as const;
-const TIMES = ["Early morning", "Midday", "Evening"];
-
-/**
- * Front-end-only enquiry flow. It never pretends to submit: on "send" it
- * explains this is a design preview and nothing was transmitted.
- */
 export default function JoinModal() {
   const state = useStore(joinModal);
   return (
@@ -27,7 +21,10 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
   const [time, setTime] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [preview, setPreview] = useState(false);
+  const [status, setStatus] = useState<"idle" | "sending" | "sent">("idle");
+  const [error, setError] = useState("");
+  const pending = useRef(false);
+  const lastAttempt = useRef<{ body: string; id: string } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const close = () => joinModal.set({ open: false });
 
@@ -49,6 +46,39 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
 
   const toggle = (id: string) => setPrograms((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const canSend = programs.length > 0 && name.trim().length > 1;
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canSend || pending.current) return;
+    pending.current = true;
+    setStatus("sending");
+    setError("");
+    try {
+      const values = { mode, name: name.trim(), phone: phone.trim(), programs, time };
+      const body = JSON.stringify(values);
+      if (lastAttempt.current?.body !== body) {
+        lastAttempt.current = { body, id: crypto.randomUUID() };
+      }
+      const { id } = lastAttempt.current;
+      const response = await fetch("/api/enquiries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, ...values }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.id !== id) {
+        setError(result.error || "We couldn't confirm your enquiry. Please try again.");
+        setStatus("idle");
+        return;
+      }
+      setStatus("sent");
+    } catch {
+      setError("We couldn't confirm your enquiry. Check your connection and try again.");
+      setStatus("idle");
+    } finally {
+      pending.current = false;
+    }
+  }
 
   return (
         <motion.div
@@ -82,17 +112,15 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
             </button>
 
             <AnimatePresence mode="wait" initial={false}>
-              {!preview ? (
+              {status !== "sent" ? (
                 <motion.form
                   key="form"
                   initial={{ opacity: 0, x: -20 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -20 }}
                   transition={{ duration: 0.4, ease }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (canSend) setPreview(true);
-                  }}
+                  onSubmit={submit}
+                  aria-busy={status === "sending"}
                   className="relative"
                 >
                   <p className="label text-[0.6rem] text-gold">{mode === "visit" ? "Reserva una visita" : "Únete al movimiento"}</p>
@@ -111,7 +139,7 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
                     Tell us what you&apos;d like to train and when. Our team will help you choose the right start.
                   </p>
 
-                  <fieldset className="mt-8">
+                  <fieldset disabled={status === "sending"} className="mt-8">
                     <legend className="label mb-3 text-[0.6rem] text-bone/70">I&apos;m interested in</legend>
                     <div className="flex flex-wrap gap-2">
                       {PROGRAMS.map((p) => {
@@ -133,10 +161,10 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
                     </div>
                   </fieldset>
 
-                  <fieldset className="mt-6">
+                  <fieldset disabled={status === "sending"} className="mt-6">
                     <legend className="label mb-3 text-[0.6rem] text-bone/70">Preferred time</legend>
                     <div className="grid grid-cols-3 gap-2">
-                      {TIMES.map((t) => (
+                      {ENQUIRY_TIMES.map((t) => (
                         <button
                           type="button"
                           key={t}
@@ -157,6 +185,8 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
                       <span className="label mb-2 block text-[0.58rem] text-bone/60">Name</span>
                       <input
                         value={name}
+                        maxLength={120}
+                        disabled={status === "sending"}
                         onChange={(e) => setName(e.target.value)}
                         autoComplete="name"
                         className="w-full border-b border-bone/20 bg-transparent py-3 text-bone outline-none transition-colors placeholder:text-bone/25 focus:border-gold"
@@ -167,6 +197,8 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
                       <span className="label mb-2 block text-[0.58rem] text-bone/60">Phone</span>
                       <input
                         value={phone}
+                        maxLength={32}
+                        disabled={status === "sending"}
                         onChange={(e) => setPhone(e.target.value)}
                         inputMode="tel"
                         autoComplete="tel"
@@ -176,20 +208,22 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
                     </label>
                   </div>
 
+                  {error && <p role="alert" className="mt-5 text-sm text-gold-bright">{error}</p>}
                   <div className="mt-9 flex flex-col-reverse items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-[0.72rem] text-mute/70">Select at least one program and add your name.</p>
                     <button
                       type="submit"
-                      disabled={!canSend}
+                      disabled={!canSend || status === "sending"}
                       className="group relative overflow-hidden rounded-full bg-gold px-8 py-4 label text-[0.66rem] text-ink transition-opacity disabled:cursor-not-allowed disabled:opacity-35"
                     >
-                      <span className="relative z-10">Send enquiry</span>
+                      <span className="relative z-10">{status === "sending" ? "Sending…" : "Send enquiry"}</span>
                     </button>
                   </div>
                 </motion.form>
               ) : (
                 <motion.div
-                  key="preview"
+                  key="confirmation"
+                  role="status"
                   initial={{ opacity: 0, x: 20 }}
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0 }}
@@ -199,27 +233,17 @@ function JoinDialog({ initialProgram, mode }: { initialProgram?: string; mode: "
                   <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-gold/50">
                     <svg viewBox="0 0 24 24" className="h-6 w-6 text-gold-bright">
                       <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="1.2" />
-                      <path d="M12 7.5v5.5M12 15.8v.7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                      <path d="m7.5 12 3 3 6-6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
                     </svg>
                   </div>
-                  <p className="label mt-6 text-[0.6rem] text-gold">Modo de vista previa</p>
-                  <h2 id="join-title" className="mt-3 font-serif text-4xl uppercase">Design preview</h2>
+                  <p className="label mt-6 text-[0.6rem] text-gold">Gracias</p>
+                  <h2 id="join-title" className="mt-3 font-serif text-4xl uppercase">Enquiry received</h2>
                   <p className="mx-auto mt-4 max-w-sm text-sm text-mute">
-                    Thanks, {name.split(" ")[0]}. This website is a presentation preview, so online enquiries are not connected yet and
-                    <strong className="font-semibold text-bone"> nothing has been sent</strong>. Enquiries will go live at launch.
+                    Thanks, {name.trim().split(/\s+/)[0]}. Our team has received your {mode === "visit" ? "visit request" : "membership enquiry"}.
                   </p>
                   <div className="mt-8 flex justify-center gap-3">
                     <button
-                      onClick={() => setPreview(false)}
-                      className="rounded-full border border-bone/20 px-6 py-3 label text-[0.6rem] text-bone/80 hover:border-gold"
-                    >
-                      Back
-                    </button>
-                    <button
-                      onClick={() => {
-                        close();
-                        toastStore.set(null);
-                      }}
+                      onClick={close}
                       className="rounded-full bg-gold px-6 py-3 label text-[0.6rem] text-ink"
                     >
                       Close
